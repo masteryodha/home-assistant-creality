@@ -4781,7 +4781,7 @@ const COMPACT_LABELS = {
 };
 
 const COMPACT_HELPERS = {
-  preview: "Shown in the G-code tile while the G-code view is not available.",
+  preview: "The thumbnail is shown first. Click the G-code tile to switch to the front profile and back.",
   print_energy: "Power (W) sensor of the printer's plug or room meter. The card shows the printer's share, without the power offset set on the full card (else the reading before the printer was switched on), and the energy the current print has used so far.",
 };
 
@@ -4820,6 +4820,8 @@ class CrealityCompactCard extends CrealityCard {
     // No default title: without one the header holds only the status.
     this._cfg = { ...nested, ...config };
     delete this._cfg.entities;
+    this._compactView = "thumbnail";
+    this._profileAxis = "x";
     this._built = false;
     this._render();
   }
@@ -4943,6 +4945,7 @@ class CrealityCompactCard extends CrealityCard {
             position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
             background: var(--cp-inset); border: 1px solid var(--cp-border); border-radius: 8px; overflow: hidden;
           }
+          button.thumb { padding: 0; color: inherit; font: inherit; cursor: pointer; }
           .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
           .profile { padding: 0; color: inherit; font: inherit; cursor: pointer; }
           .profile:hover, .profile:focus-visible { border-color: var(--cp-accent); outline: none; }
@@ -5032,7 +5035,7 @@ class CrealityCompactCard extends CrealityCard {
                   <span class="profile-stage"><svg id="profile-svg" preserveAspectRatio="xMidYMax meet" aria-hidden="true"></svg></span>
                   <span class="layer-caption" id="profile-caption"></span>
                 </button>
-                <div class="thumb" id="thumb" data-more="preview" hidden></div>
+                <button class="thumb" id="thumb" type="button" aria-label="Print thumbnail" hidden></button>
                 <div class="thumb empty" id="profile-empty">No G-code profile</div>
               </div>
             </div>
@@ -5109,10 +5112,7 @@ class CrealityCompactCard extends CrealityCard {
       this._root.getElementById("camera-zoom-body")?.replaceChildren();
       if (!this._root.querySelector(".wrap")?.classList.contains("offline")) this._syncCamera();
     });
-    on("profile", "click", () => {
-      this._profileAxis = this._profileAxis === "y" ? "x" : "y";
-      this._drawProfile();
-    });
+    on("gcode-tile", "click", () => this._cycleCompactView());
     on("printer-alert-close", "click", () => this._dismissPrinterAlert());
     on("filament-heat", "click", () => this._heatForFilamentChange());
     on("filament-alert-close", "click", () => {
@@ -5307,17 +5307,30 @@ class CrealityCompactCard extends CrealityCard {
     this._syncPowerNow();
   }
 
-  /** Silhouette when available; otherwise the printer's thumbnail stands in. */
+  _cycleCompactView() {
+    this._compactView = this._compactView === "thumbnail" ? "profile" : "thumbnail";
+    this._drawProfile();
+  }
+
+  /** Draw the front profile or thumbnail; use the thumbnail before a profile is ready. */
   _drawProfile() {
+    this._profileAxis = "x";
     super._drawProfile();
+    const profile = this._root?.getElementById("profile");
     const thumb = this._root?.getElementById("thumb");
     const empty = this._root?.getElementById("profile-empty");
-    if (!thumb || !empty) return;
-    const url = !this._profile && !this._noJob() ? this._picture(this._cfg.preview) : "";
+    if (!profile || !thumb || !empty) return;
+    const showThumbnail = !this._profile || this._compactView === "thumbnail";
+    const url = showThumbnail && !this._noJob() ? this._picture(this._cfg.preview) : "";
+    profile.hidden = showThumbnail || !this._profile;
     thumb.hidden = !url;
-    if (!url) return;
-    empty.hidden = true;
-    this._syncMedia("thumb", this._cfg.preview, false, "No preview");
+    empty.hidden = showThumbnail ? !!url : !!this._profile;
+    if (showThumbnail && !url) {
+      empty.textContent = this._compactView === "thumbnail" && !this._noJob()
+        ? "No preview"
+        : profileEmptyText(this._profileKey, this._profileStatus);
+    }
+    if (url) this._syncMedia("thumb", this._cfg.preview, false, "No preview");
   }
 }
 
@@ -5348,7 +5361,7 @@ if (!window.customCards.some((card) => card.type === COMPACT_TAG)) {
   window.customCards.push({
     type: COMPACT_TAG,
     name: "Creality Printer (compact)",
-    description: "Camera, G-code view, status, layers, finish time, filament, energy and power in a small card",
+    description: "Camera, two G-code views and print thumbnail, status, layers, finish time, filament, energy and power in a small card",
     preview: true,
   });
 }
