@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-DOMAIN = "creality"
+DOMAIN = "creality-masteryodha"
 
 # Bundled Lovelace card. Bump CARD_VERSION whenever the frontend changes so
 # Home Assistant browsers receive a fresh URL instead of a cached script.
