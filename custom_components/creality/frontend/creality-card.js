@@ -1829,15 +1829,17 @@ class CrealityCard extends HTMLElement {
           .log-list { display: flex; flex-direction: column; gap: 8px; }
           .log-row {
             display: grid;
-            grid-template-columns: 48px 1fr auto;
+            grid-template-columns: 48px minmax(0, 1fr) auto;
             gap: 8px;
             align-items: center;
             background: var(--cp-input);
             border: 1px solid var(--cp-border);
             border-radius: 8px;
             padding: 8px 10px;
+            min-width: 0;
             cursor: pointer;
           }
+          .log-row > div:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
           .log-row:hover { border-color: var(--cp-muted); }
           .log-thumb {
             width: 48px;
@@ -1859,21 +1861,28 @@ class CrealityCard extends HTMLElement {
             display: block;
             font-size: 13px;
             font-weight: 600;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
+            white-space: normal;
+            overflow-wrap: anywhere;
           }
           .log-row span {
             display: block;
             font-size: 11px;
             color: var(--cp-muted);
             margin-top: 2px;
+            overflow-wrap: anywhere;
           }
           .filament-custom {
             margin-top: 6px;
           }
           .filament-custom[hidden] { display: none !important; }
-          .log-acts { display: flex; align-items: center; gap: 4px; }
+          .log-acts {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px;
+            flex-wrap: wrap;
+            min-width: 0;
+          }
           .log-act {
             border: 0;
             background: transparent;
@@ -3997,17 +4006,26 @@ class CrealityCard extends HTMLElement {
     }
   }
 
+  _printsForLog() {
+    return this._prints;
+  }
+
+  _emptyPrintLogMessage() {
+    return "No saved prints yet. When a print finishes, use Save to history in the banner above.";
+  }
+
   _renderPrintLog() {
     const list = this._root.getElementById("log-list");
     const summary = this._root.getElementById("log-summary");
     const note = this._root.getElementById("log-store-note");
     if (!list) return;
 
+    const prints = this._printsForLog();
     const ready = this._readyForJob() && !this._printAgainBusy;
-    if (!this._prints.length) {
-      list.innerHTML = `<div class="log-empty">No saved prints yet. When a print finishes, use Save to history in the banner above.</div>`;
+    if (!prints.length) {
+      list.innerHTML = `<div class="log-empty">${esc(this._emptyPrintLogMessage())}</div>`;
     } else {
-      list.innerHTML = this._prints
+      list.innerHTML = prints
         .map((p) => {
           const filamentCost = Number.isFinite(p.estimatedCost) ? p.estimatedCost : 0;
           const energyCost = Number.isFinite(p.estimatedEnergyCost) ? p.estimatedEnergyCost : 0;
@@ -4045,25 +4063,25 @@ class CrealityCard extends HTMLElement {
         .join("");
     }
 
-    const totalSec = this._prints.reduce((sum, p) => sum + (Number.isFinite(p.timeSeconds) ? p.timeSeconds : 0), 0);
-    const totalCost = this._prints.reduce((sum, p) => {
+    const totalSec = prints.reduce((sum, p) => sum + (Number.isFinite(p.timeSeconds) ? p.timeSeconds : 0), 0);
+    const totalCost = prints.reduce((sum, p) => {
       const filament = Number.isFinite(p.estimatedCost) ? p.estimatedCost : 0;
       const energy = Number.isFinite(p.estimatedEnergyCost) ? p.estimatedEnergyCost : 0;
       return sum + filament + energy;
     }, 0);
-    const totalEnergy = this._prints.reduce(
+    const totalEnergy = prints.reduce(
       (sum, p) => sum + (Number.isFinite(parseFloat(p.energyKwh)) ? parseFloat(p.energyKwh) : 0),
       0
     );
-    const currency = this._prints.find((p) => p.currency)?.currency || this._printPrefs.currency || "€";
+    const currency = prints.find((p) => p.currency)?.currency || this._printPrefs.currency || "€";
     if (summary) {
       const parts = [
-        `${this._prints.length} print${this._prints.length === 1 ? "" : "s"}`,
+        `${prints.length} print${prints.length === 1 ? "" : "s"}`,
         fmtDuration(totalSec),
         totalEnergy > 0 ? fmtEnergy(totalEnergy) : null,
         fmtMoney(totalCost, currency),
       ].filter(Boolean);
-      summary.textContent = this._prints.length ? parts.join(" · ") : "";
+      summary.textContent = prints.length ? parts.join(" · ") : "";
     }
     if (note) {
       note.hidden = !this._usingLocalPrints || !this._prints.length;
@@ -5334,6 +5352,85 @@ class CrealityCompactCard extends CrealityCard {
   }
 }
 
+const COMPACT_HISTORY_TAG = "creality-compact-history";
+const COMPACT_HISTORY_KEYS = [
+  "title", "status", "object", "progress", "preview", "layer", "total_layers",
+  "job_time", "used_material", "filament", "print_energy", "history_limit",
+];
+
+class CrealityCompactHistoryCard extends CrealityCard {
+  static async getStubConfig(hass, entities, entitiesFallback) {
+    const defaults = await integrationDefaults(hass, entities, entitiesFallback);
+    return {
+      ...Object.fromEntries(Object.entries(defaults).filter(([key]) => COMPACT_HISTORY_KEYS.includes(key))),
+      history_limit: 10,
+    };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "history_limit", selector: { number: { min: 1, max: PRINT_LIMIT, step: 1, mode: "box" } } },
+      ],
+      computeLabel: () => "Number of prints to display",
+      computeHelper: () => `Shows the most recent saved prints (1–${PRINT_LIMIT}).`,
+    };
+  }
+
+  setConfig(config) {
+    const nested = config.entities && typeof config.entities === "object" ? config.entities : {};
+    const compact = { ...nested, ...config };
+    const rawLimit = compact.history_limit;
+    const parsedLimit = rawLimit == null || rawLimit === "" ? 10 : Number(rawLimit);
+    this._historyLimit = Number.isFinite(parsedLimit)
+      ? Math.min(PRINT_LIMIT, Math.max(1, Math.floor(parsedLimit)))
+      : 10;
+    const filtered = Object.fromEntries(
+      Object.entries(compact).filter(([key]) => COMPACT_HISTORY_KEYS.includes(key))
+    );
+    filtered.history_limit = this._historyLimit;
+    super.setConfig(filtered);
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  getGridOptions() {
+    return { columns: 6, rows: "auto", min_columns: 4, min_rows: 4 };
+  }
+
+  _collapsedStorageKey() {
+    return `creality-card.compact-history.collapsed.v1.${this._cfg?.status || "default"}`;
+  }
+
+  _printsForLog() {
+    return this._prints.slice(0, this._historyLimit);
+  }
+
+  _emptyPrintLogMessage() {
+    return "No saved prints yet.";
+  }
+
+  _render() {
+    super._render();
+    const wrap = this._root.querySelector(".wrap");
+    if (!wrap) return;
+    wrap.classList.add("compact-history");
+    const style = document.createElement("style");
+    style.textContent = `
+      .compact-history { padding: 10px; gap: 10px; }
+      .compact-history > .title,
+      .compact-history > .offline-notice,
+      .compact-history > .printer-alert,
+      .compact-history > .layout,
+      .compact-history > #completion-banner { display: none !important; }
+      .compact-history > .panel-log { display: block !important; width: 100%; }
+    `;
+    this._root.append(style);
+  }
+}
+
 const registeredCard = customElements.get(CARD_TAG);
 if (!registeredCard) {
   customElements.define(CARD_TAG, CrealityCard);
@@ -5362,6 +5459,16 @@ if (!window.customCards.some((card) => card.type === COMPACT_TAG)) {
     type: COMPACT_TAG,
     name: "Creality Printer (compact)",
     description: "Camera, two G-code views and print thumbnail, status, layers, finish time, filament, energy and power in a small card",
+    preview: true,
+  });
+}
+
+if (!customElements.get(COMPACT_HISTORY_TAG)) customElements.define(COMPACT_HISTORY_TAG, CrealityCompactHistoryCard);
+if (!window.customCards.some((card) => card.type === COMPACT_HISTORY_TAG)) {
+  window.customCards.push({
+    type: COMPACT_HISTORY_TAG,
+    name: "Creality Print History",
+    description: "Print history, saving and timelapse playback in a compact card",
     preview: true,
   });
 }
